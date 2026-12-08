@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>時給・手取り 早見計算 — 働いた時間から手取りの目安を計算</title>
+<style>
+  :root{--bg:#0f1117;--card:#1a1d27;--card2:#232734;--ink:#e8eaf0;--sub:#9aa3b8;--accent:#5b8cff;--accent2:#3ad29f;--line:#2c3142;--warn:#ffb454;--danger:#ff6b6b}
+  @media (prefers-color-scheme:light){:root{--bg:#f5f6fa;--card:#fff;--card2:#eef1f7;--ink:#1a1d27;--sub:#5a6378;--line:#e2e6ef}}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font-family:"Hiragino Sans","Noto Sans JP",system-ui,sans-serif;line-height:1.6}
+  header{max-width:760px;margin:0 auto;padding:28px 20px 6px}
+  h1{font-size:1.5rem;margin:0 0 4px}.lead{color:var(--sub);font-size:.92rem;margin:0}
+  main{max-width:760px;margin:0 auto;padding:12px 20px 60px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px;margin:16px 0}
+  label{display:block;font-size:.85rem;color:var(--sub);margin:10px 0 4px}
+  input{width:100%;padding:10px 12px;background:var(--card2);border:1px solid var(--line);border-radius:8px;color:var(--ink);font-size:1rem}
+  .grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+  button.act{cursor:pointer;border:none;border-radius:9px;padding:11px 20px;font-weight:600;background:var(--accent);color:#fff;margin-top:14px;width:100%}
+  .btn-ghost{background:var(--card2);color:var(--ink);border:1px solid var(--line);cursor:pointer;border-radius:8px;padding:8px 12px;font-weight:600;width:auto}
+  .res-row{display:flex;justify-content:space-between;align-items:baseline;padding:10px 0;border-bottom:1px solid var(--line)}
+  .res-row .k{color:var(--sub);font-size:.9rem}
+  .res-row .v{font-weight:700;font-size:1.15rem;font-variant-numeric:tabular-nums}
+  .deduct{color:var(--danger)}
+  .net{color:var(--accent2);font-size:1.3rem}
+  .alert{background:rgba(255,180,84,.14);border:1px solid var(--warn);border-radius:9px;padding:10px 12px;margin-top:10px;font-size:.88rem;color:var(--warn)}
+  .foot{color:var(--sub);font-size:.8rem;text-align:center;margin-top:20px}
+  .disc{color:var(--sub);font-size:.8rem;margin-top:14px;border-top:1px solid var(--line);padding-top:10px}
+</style>
+</head>
+<body>
+<header>
+  <h1>⏱️ 時給・手取り 早見計算</h1>
+  <p class="lead">時給と働く時間を入れると、月の額面とおよその手取りを計算します。扶養の目安ライン超過も知らせます。入力は端末内のみ・外部送信なし。</p>
+</header>
+<main>
+  <div class="card">
+    <div class="grid">
+      <div><label>時給（円）</label><input type="number" id="wage" inputmode="numeric" placeholder="例: 1100"></div>
+      <div><label>1日の勤務時間</label><input type="number" id="hours" inputmode="decimal" step="0.5" placeholder="例: 6"></div>
+      <div><label>月の勤務日数</label><input type="number" id="days" inputmode="numeric" placeholder="例: 20"></div>
+      <div><label>交通費（月・非課税分）</label><input type="number" id="transit" inputmode="numeric" placeholder="例: 5000"></div>
+    </div>
+    <button class="act" id="calc">手取りを計算する</button>
+  </div>
+
+  <div class="card" id="res" style="display:none">
+    <div class="res-row"><span class="k">月の額面（給与のみ）</span><span class="v" id="gross"></span></div>
+    <div class="res-row"><span class="k">社会保険料（概算 約15%）</span><span class="v deduct" id="shaho"></span></div>
+    <div class="res-row"><span class="k">所得税（概算 約5%）</span><span class="v deduct" id="tax"></span></div>
+    <div class="res-row"><span class="k">交通費（非課税・全額加算）</span><span class="v" id="rtransit"></span></div>
+    <div class="res-row" style="border-bottom:none;margin-top:6px"><span class="k">手取りの目安</span><span class="v net" id="net"></span></div>
+    <div class="res-row" style="border-bottom:none"><span class="k">年収の目安（額面×12）</span><span class="v" id="annual"></span></div>
+    <div id="fuyo"></div>
+    <div style="margin-top:12px"><button class="btn-ghost" id="copy">結果をコピー</button></div>
+    <div class="disc">※ 社会保険料（約15%）・所得税（約5%）は概算の目安率です。実際は年齢・加入保険・扶養・自治体・会社規定で変わり、扶養内なら社会保険料がかからない場合もあります。正確な額は給与明細・勤務先にご確認ください。本ツールは税務判断を行いません。</div>
+  </div>
+  <p class="foot">完全オフライン。入力内容は外部に送信されません。</p>
+</main>
+<script>
+(function(){
+  "use strict";
+  var $=function(id){return document.getElementById(id);};
+  var yen=function(n){ return "¥"+Math.round(n).toLocaleString("ja-JP"); };
+
+  // 概算の控除率（目安）。扶養の壁ライン（年額）も目安として判定する。
+  var SHAHO_RATE = 0.15;   // 社会保険料 概算
+  var TAX_RATE   = 0.05;   // 所得税 概算
+  var WALL_103 = 1030000;  // 所得税の配偶者控除等の目安
+  var WALL_106 = 1060000;  // 社会保険(大企業等)の目安
+  var WALL_130 = 1300000;  // 社会保険(扶養)の目安
+
+  function calc(wage, hours, days, transit){
+    var gross = wage * hours * days;
+    var shaho = gross * SHAHO_RATE;
+    var tax = gross * TAX_RATE;
+    var net = gross - shaho - tax + transit;  // 交通費は非課税で手取りに全額加算
+    var annual = gross * 12;                    // 年収目安は給与額面(交通費除く)で判定
+    return {gross:gross, shaho:shaho, tax:tax, transit:transit, net:net, annual:annual};
+  }
+
+  function wallMessage(annual){
+    if(annual >= WALL_130) return {lvl:"over", msg:"年収の目安が130万円を超えています。多くの場合、親や配偶者の社会保険の扶養から外れます。"};
+    if(annual >= WALL_106) return {lvl:"over", msg:"年収の目安が106万円を超えています。勤務先の規模・条件によっては社会保険の加入対象になります。"};
+    if(annual >= WALL_103) return {lvl:"warn", msg:"年収の目安が103万円を超えています。所得税がかかり始める目安ラインです。"};
+    return {lvl:"ok", msg:"年収の目安は103万円未満です（扶養の主要ライン内の目安）。"};
+  }
+
+  $("calc").addEventListener("click",function(){
+    var wage=parseFloat($("wage").value);
+    var hours=parseFloat($("hours").value);
+    var days=parseFloat($("days").value);
+    var transit=parseFloat($("transit").value)||0;
+    if(!wage||wage<=0||!hours||hours<=0||!days||days<=0){ return; }
+
+    var r=calc(wage,hours,days,transit);
+    $("gross").textContent=yen(r.gross);
+    $("shaho").textContent="-"+yen(r.shaho);
+    $("tax").textContent="-"+yen(r.tax);
+    $("rtransit").textContent="+"+yen(r.transit);
+    $("net").textContent=yen(r.net);
+    $("annual").textContent=yen(r.annual);
+
+    var w=wallMessage(r.annual);
+    var color = w.lvl==="over" ? "var(--danger)" : (w.lvl==="warn" ? "var(--warn)" : "var(--accent2)");
+    $("fuyo").innerHTML='<div class="alert" style="border-color:'+color+';color:'+color+';background:transparent">'+esc(w.msg)+'</div>';
+
+    $("res").style.display="block";
+    $("res").__r=r;
+    $("res").scrollIntoView({behavior:"smooth",block:"nearest"});
+  });
+
+  function esc(s){return String(s).replace(/[&<>"]/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c];});}
+
+  $("copy").addEventListener("click",function(){
+    var r=$("res").__r; if(!r)return;
+    var text="【時給・手取りの概算】\n"
+      +"月の額面: "+yen(r.gross)+"\n"
+      +"社会保険料(概算): -"+yen(r.shaho)+"\n"
+      +"所得税(概算): -"+yen(r.tax)+"\n"
+      +"交通費(非課税): +"+yen(r.transit)+"\n"
+      +"手取りの目安: "+yen(r.net)+"\n"
+      +"年収の目安: "+yen(r.annual)+"\n"
+      +"※概算。正確な額は給与明細・勤務先で確認。";
+    if(navigator.clipboard){navigator.clipboard.writeText(text).then(function(){$("copy").textContent="コピーしました";setTimeout(function(){$("copy").textContent="結果をコピー";},1500);});}
+  });
+})();
+</script>
+</body>
+</html>
